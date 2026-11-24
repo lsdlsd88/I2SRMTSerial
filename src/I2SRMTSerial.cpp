@@ -50,7 +50,7 @@ bool I2SRMTSerial::begin(uint32_t baud, int rxPin, int txPin, RxConfig rx) {
 #if SOC_I2S_SUPPORTED
   if (error_ == ESP_OK && rxPin >= 0) {
     error_ = rx_.begin(baud, rxPin, rx.descriptors, rx.framesPerDescriptor,
-                       rx.decodedQueueBytes, rx.onDmaOverrun);
+                       rx.decodedQueueBytes, rx.onDmaOverrun, rx.polled);
   }
 #endif
   if (error_ != ESP_OK) {

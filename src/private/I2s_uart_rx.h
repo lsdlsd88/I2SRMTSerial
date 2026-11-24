@@ -23,8 +23,10 @@ public:
 
   esp_err_t begin(uint32_t baud, int pin, unsigned descriptors,
                   unsigned framesPerDescriptor, size_t decodedQueueBytes,
-                  void (*onDmaOverrun)(uint32_t));
+                  void (*onDmaOverrun)(uint32_t), bool polled = false);
   void end();
+  // Polled mode: drain one DMA block from the caller's context. No-op otherwise.
+  void pump();
   size_t read(uint8_t* out, size_t count);
   int available() const;
   int peek();
@@ -39,6 +41,7 @@ private:
   static void workerEntry(void* context);
   static bool onOverrun(i2s_chan_handle_t, i2s_event_data_t*, void* context);
   void worker();
+  bool drainOnce(uint32_t timeoutMs);
   void decodeWord(uint32_t samples, uint8_t*& output, uint32_t& framingErrors);
   void resetDecoder();
 
@@ -47,6 +50,8 @@ private:
   SemaphoreHandle_t finished = nullptr;
   bool enabled = false;
   bool workerStarted = false;
+  bool polled = false;
+  uint32_t overrunSeen = 0;
   bool stopRequested = false;
   unsigned samplesPerBit = SamplesPerBit;
   size_t blockBytes = 0;

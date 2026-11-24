@@ -11,11 +11,12 @@ namespace i2srmtserial {
 
 esp_err_t I2s_uart_rx::begin(uint32_t baud, int pin, unsigned descriptors,
                             unsigned framesPerDescriptor, size_t decodedQueueBytes,
-                            void (*onDmaOverrun)(uint32_t)) {
+                            void (*onDmaOverrun)(uint32_t), bool polledMode) {
   if (descriptors < 2 || framesPerDescriptor == 0 || framesPerDescriptor > FramesPerBlock ||
       decodedQueueBytes == 0) {
     return ESP_ERR_INVALID_ARG;
   }
+  polled = polledMode;
   blockBytes = framesPerDescriptor * 2 * sizeof(uint32_t);
   overrunCallback = onDmaOverrun;
 
@@ -50,8 +51,11 @@ esp_err_t I2s_uart_rx::begin(uint32_t baud, int pin, unsigned descriptors,
   callbacks.on_recv_q_ovf = onOverrun;
 
   received = xStreamBufferCreate(decodedQueueBytes, 1);
-  finished = xSemaphoreCreateBinary();
-  if (!received || !finished) return ESP_ERR_NO_MEM;
+  if (!polledMode) {
+    finished = xSemaphoreCreateBinary();
+    if (!finished) return ESP_ERR_NO_MEM;
+  }
+  if (!received) return ESP_ERR_NO_MEM;
 
   esp_err_t error = i2s_new_channel(&dma, nullptr, &channel);
   if (error != ESP_OK) return error;
@@ -62,6 +66,10 @@ esp_err_t I2s_uart_rx::begin(uint32_t baud, int pin, unsigned descriptors,
   error = i2s_channel_enable(channel);
   if (error != ESP_OK) return error;
   enabled = true;
+  if (polledMode) {
+    workerStarted = false;
+    return ESP_OK;
+  }
   workerStarted = xTaskCreatePinnedToCore(workerEntry, "uart-rx-dma", 4096, this, 16,
                                          nullptr, xPortGetCoreID()) == pdPASS;
   return workerStarted ? ESP_OK : ESP_ERR_NO_MEM;
@@ -143,52 +151,62 @@ void I2s_uart_rx::workerEntry(void* context) {
   vTaskDelete(nullptr);
 }
 
+void I2s_uart_rx::pump() {
+  if (polled && enabled && received) drainOnce(0);
+}
+
 void I2s_uart_rx::resetDecoder() {
   receiving = false;
   waitForHigh = true;
 }
 
 void I2s_uart_rx::worker() {
-  uint32_t words[WordsPerBlock];
-  uint8_t bytes[BytesPerBlock];
-  uint32_t overrunSeen = 0;
-
   for (;;) {
-    size_t count = 0;
-    const esp_err_t result = i2s_channel_read(channel, words, blockBytes, &count, 35);
     portENTER_CRITICAL(&lock);
     const bool stop = stopRequested;
-    const uint32_t overruns = counters.dmaOverruns;
     portEXIT_CRITICAL(&lock);
     if (stop) return;
-    if (overrunSeen != overruns) {
-      resetDecoder();
-      overrunSeen = overruns;
-    }
-    if (result != ESP_OK && result != ESP_ERR_TIMEOUT) {
-      portENTER_CRITICAL(&lock);
-      ++counters.readErrors;
-      portEXIT_CRITICAL(&lock);
-      resetDecoder();
-      vTaskDelay(1);
-      continue;
-    }
-    if (!count) continue;
-
-    const uint32_t start = esp_cpu_get_cycle_count();
-    uint8_t* output = bytes;
-    uint32_t framingErrors = 0;
-    for (size_t i = 0; i < count / sizeof words[0]; ++i) decodeWord(words[i], output, framingErrors);
-    const size_t decoded = output - bytes;
-    const size_t written = decoded ? xStreamBufferSend(received, bytes, decoded, 0) : 0;
-    const uint32_t cycles = esp_cpu_get_cycle_count() - start;
-    portENTER_CRITICAL(&lock);
-    counters.droppedBytes += decoded - written;
-    counters.framingErrors += framingErrors;
-    counters.decodeCycles += cycles;
-    ++counters.blocks;
-    portEXIT_CRITICAL(&lock);
+    drainOnce(35);
   }
+}
+
+bool I2s_uart_rx::drainOnce(uint32_t timeoutMs) {
+  if (!enabled || !received || !channel) return false;
+  uint32_t words[WordsPerBlock];
+  uint8_t bytes[BytesPerBlock];
+  size_t count = 0;
+  const esp_err_t result = i2s_channel_read(channel, words, blockBytes, &count, timeoutMs);
+  portENTER_CRITICAL(&lock);
+  const uint32_t overruns = counters.dmaOverruns;
+  portEXIT_CRITICAL(&lock);
+  if (overrunSeen != overruns) {
+    resetDecoder();
+    overrunSeen = overruns;
+  }
+  if (result != ESP_OK && result != ESP_ERR_TIMEOUT) {
+    portENTER_CRITICAL(&lock);
+    ++counters.readErrors;
+    portEXIT_CRITICAL(&lock);
+    resetDecoder();
+    vTaskDelay(1);
+    return false;
+  }
+  if (!count) return false;
+
+  const uint32_t start = esp_cpu_get_cycle_count();
+  uint8_t* output = bytes;
+  uint32_t framingErrors = 0;
+  for (size_t i = 0; i < count / sizeof words[0]; ++i) decodeWord(words[i], output, framingErrors);
+  const size_t decoded = output - bytes;
+  const size_t written = decoded ? xStreamBufferSend(received, bytes, decoded, 0) : 0;
+  const uint32_t cycles = esp_cpu_get_cycle_count() - start;
+  portENTER_CRITICAL(&lock);
+  counters.droppedBytes += decoded - written;
+  counters.framingErrors += framingErrors;
+  counters.decodeCycles += cycles;
+  ++counters.blocks;
+  portEXIT_CRITICAL(&lock);
+  return true;
 }
 
 void I2s_uart_rx::decodeWord(uint32_t samples, uint8_t*& output, uint32_t& framingErrors) {

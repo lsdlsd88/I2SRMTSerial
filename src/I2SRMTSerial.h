@@ -31,10 +31,18 @@ public:
     size_t decodedQueueBytes;
     // Optional ISR callback. It must be IRAM-safe and must not block.
     void (*onDmaOverrun)(uint32_t total) = nullptr;
+    // Polled mode: no worker task; call pump() from the main loop instead.
+    bool polled = false;
   };
   bool begin(uint32_t baud, int rxPin, int txPin, RxConfig rx);
   void end();
   esp_err_t lastError() const { return error_; }
+  // Polled mode: drain one DMA block from the caller's context (no-op otherwise).
+  void pump() {
+#if SOC_I2S_SUPPORTED
+    rx_.pump();
+#endif
+  }
 
   int available() override;
   int peek() override;
