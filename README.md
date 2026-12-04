@@ -1,6 +1,6 @@
 # I2SRMTSerial
 
-An Arduino `Stream` for a software UART on ESP32. It uses the I2S DMA receiver and decoder from the ESP32-S2 `ESP32-Serial-RMT-UART-s2-rx` project and the ESP-IDF RMT driver for TX. Only the UART RX and TX pins need to be wired. The I2S clocks run internally.
+An Arduino `Stream` for a software UART on ESP32. The receiver is implemented on the I2S peripheral (DMA capture with an oversampling UART decoder) and the transmitter on the ESP-IDF RMT driver. Only the UART RX and TX pins need to be wired. The I2S clocks run internally.
 
 ```cpp
 #include <I2SRMTSerial.h>
@@ -33,7 +33,9 @@ In Arduino IDE, open **File → Examples → I2SRMTSerial → Loopback**. Select
 
 ## Credits
 
-Derived from [qqqlab/ESP32-Serial-RMT-UART](https://github.com/qqqlab/ESP32-Serial-RMT-UART)
-(the `ESP32-Serial-RMT-UART-s2-rx` ESP32-S2 project): the I2S DMA receiver and
-decoder come from that project, under the MIT license retained in the `LICENSE`
-file. Transmission uses the ESP-IDF RMT driver.
+Inspired by [qqqlab/ESP32-Serial-RMT-UART](https://github.com/qqqlab/ESP32-Serial-RMT-UART),
+a software UART built entirely on the RMT peripheral (TX-only on the ESP32 and
+ESP32-S2, RX where RMT RX ping-pong is available). That project contains no
+I2S code - the I2S receive decoder here and the RMT transmit path are
+independent implementations written against the ESP-IDF v5 I2S and RMT
+drivers. The MIT license text is retained in the `LICENSE` file.
