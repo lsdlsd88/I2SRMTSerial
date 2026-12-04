@@ -30,3 +30,10 @@ void loop() {
 This library requires Arduino-ESP32 3.x or newer. Each direction requires its corresponding SoC peripheral. The original ESP32, S2, S3, C3, C5, C6, H2 and P4 expose both in the SDK used for this project. The C61 exposes I2S for RX only. The C2 has neither peripheral. `begin()` returns `ESP_ERR_NOT_SUPPORTED` when a requested direction is unavailable.
 
 In Arduino IDE, open **File → Examples → I2SRMTSerial → Loopback**. Select two free GPIOs in the sketch, connect TX to RX, and open Serial Monitor at 115200. A passing sketch prints `Loopback PASS` once per second.
+
+## Credits
+
+Derived from [qqqlab/ESP32-Serial-RMT-UART](https://github.com/qqqlab/ESP32-Serial-RMT-UART)
+(the `ESP32-Serial-RMT-UART-s2-rx` ESP32-S2 project): the I2S DMA receiver and
+decoder come from that project, under the MIT license retained in the `LICENSE`
+file. Transmission uses the ESP-IDF RMT driver.
